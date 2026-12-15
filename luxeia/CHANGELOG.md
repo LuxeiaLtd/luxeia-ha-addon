@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.7.6
+
+- New: when Luxeia Home can't be opened, its screen has a Try again button.
+  Touch displays have no refresh of their own, so until now the only way
+  to start again was restarting the display from its settings or
+  unplugging it.
+- Better: if it still can't open after a few tries (about two minutes), it
+  starts afresh by itself. Before, it kept trying the same way it started,
+  so a fix in a new add-on only reached a display once someone restarted it.
+  Displays that are already stuck need one last restart to pick this up.
+- Better: the log says which build is installed when the add-on starts or
+  is asked to check ("Up to date: build-… (a test home)"), for the phone
+  app and for touch displays and wall tablets where a home has them. Before,
+  a home with nothing new said nothing, so its log couldn't be told apart
+  from one that hadn't checked.
+
 ## 1.7.5
 
 - New: the health report also says when Luxeia Home couldn't open on this

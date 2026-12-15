@@ -198,6 +198,9 @@ current_digest=""
 [ -f "$VERSION_FILE" ] && current_digest="$(cat "$VERSION_FILE")"
 if [ "sha256:${sha}" = "$current_digest" ]; then
   echo "$seq" > "$SEQ_FILE"
+  # Said, so a log shows which build a home is on (add-on 1.7.6); run.sh
+  # logs it only when it starts or is asked, not at every check
+  echo "Up to date: ${build}"
   done_ok
 fi
 [ "$seq" -gt "$last_seq" ] || fail "Refused: the same approval (${seq}) for a different build"

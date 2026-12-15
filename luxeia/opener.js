@@ -40,6 +40,13 @@
   who can't change settings, was told "Luxeia Home isn't installed, or can't
   be seen". So it asks the new way first and the old way only when Home
   Assistant doesn't know the new one, and a failure says what each id answered.
+
+  When it can't open Luxeia Home it shows "Try again" (a reload), and every
+  RELOAD_AFTER failures it reloads by itself. Its retries used to stay on the
+  same page, running the copy of this file it started with, so the fix above
+  reached a display only when someone restarted it from its own settings or
+  unplugged it (the owner, 15 December 2026): a touch display has no
+  refresh button of its own. A reload fetches this file afresh.
 */
 (function () {
   var ADDON = 'local_luxeia';
@@ -68,6 +75,8 @@
   var failures = 0;
   var step = 'start';
   var logged = 0;
+  var RELOAD_AFTER = window.LUXEIA_RELOAD_AFTER || 6; // failed tries (about two minutes) before it reloads itself
+  var again = null;
 
   function say(text, detail) {
     msg.textContent = text;
@@ -79,7 +88,26 @@
     }
     small.textContent = detail;
   }
-  function at(name, text) { step = name; say(text, ''); }
+  function at(name, text) { step = name; say(text, ''); hideAgain(); }
+  // A button to start again now, for screens with no refresh of their own
+  function showAgain() {
+    if (!again) {
+      again = document.createElement('button');
+      again.type = 'button';
+      again.textContent = 'Try again';
+      again.style.cssText = 'margin:20px auto 0;display:block;min-height:48px;min-width:160px;padding:0 28px;border:0;border-radius:12px;'
+        + 'background:#BA9947;color:#161616;font:600 17px/1.2 Montserrat,Roboto,system-ui,sans-serif;cursor:pointer';
+      again.addEventListener('click', function () {
+        again.disabled = true;
+        say('Trying again…', '');
+        location.reload();
+      });
+      msg.parentNode.appendChild(again);
+    }
+    again.disabled = false;
+    again.style.display = 'block';
+  }
+  function hideAgain() { if (again) again.style.display = 'none'; }
   function problem(code, text) { var e = new Error(text || code); e.code = code; return e; }
   // A step that doesn't answer in time fails, rather than waiting for ever
   function limit(promise) {
@@ -318,7 +346,10 @@
       }
       failures += 1;
       report(c, err);
+      showAgain();
       if (c) c.close();
+      // Every so often start afresh, so a fixed opener reaches it without anyone touching it
+      if (failures % RELOAD_AFTER === 0) return setTimeout(function () { location.reload(); }, 5000);
       setTimeout(open, Math.min(5000 * failures, 30000));
     });
   }

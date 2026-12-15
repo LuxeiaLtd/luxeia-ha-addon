@@ -321,6 +321,19 @@ extra_opener() { # display | tablet
   log "The ${X_WHOSE} dashboard address is /local/$X_FOLDER/index.html"
 }
 
+# What check-update.sh said, in the log: "Up to date" only when not quiet,
+# and saying when it's a test home (which gets builds approved for test homes)
+say_update() { # <prefix> <what it said>
+  case "$2" in
+    "Up to date: "*)
+      [ -n "$quiet" ] && return 0
+      local note=""
+      [ "$(cat "$STATE/channel" 2>/dev/null)" = beta ] && note=" (a test home)"
+      log "$1$2$note" ;;
+    *) log "$1$2" ;;
+  esac
+}
+
 check_extra() { # display | tablet
   local out code
   extra "$1"
@@ -337,14 +350,18 @@ check_extra() { # display | tablet
       fi
       return 0 ;;
   esac
-  [ -n "$out" ] && log "$X_NAME: $out"
+  [ -n "$out" ] && say_update "$X_NAME: " "$out"
   [ -f "$X_LIVE/index.html" ] && extra_opener "$1"
   return "$code"
 }
 
 # --- Checking for a new build ----------------------------------------------------
 
+# "Up to date: <build>" is logged when the add-on starts and when someone
+# asks for a check, but not at each regular check (test homes check every
+# 15 minutes): check quiet
 check() {
+  local quiet="${1:-}"
   (
     flock -n 9 || { log "Already checking"; exit 0; }
     # The key (a set-up code is swapped for it the first time; one that
@@ -367,7 +384,7 @@ check() {
       KEYS_DIR="$APP/keys" APPROVAL_KEYS_DIR="$APP/approval-keys" \
       bash "$APP/check-update.sh" 2>&1)"
     code=$?
-    [ -n "$out" ] && log "$out"
+    [ -n "$out" ] && say_update "" "$out"
     if [ "$code" != 0 ]; then
       [ -f "$LIVE/index.html" ] || waiting_page "Luxeia Home couldn't fetch the dashboard yet. It'll try again tonight, or restart the add-on to try now."
       status false failed "$(printf '%s' "$out" | tail -n1)"
@@ -472,6 +489,7 @@ listen() { # handles "check" lines (hassio.addon_stdin sends them as JSON string
 
 case "${LUXEIA_ONCE:-}" in
   1) check; code=$?; sync_guest_page; exit "$code" ;;
+  quiet) check quiet; exit $? ;; # a regular check, as the loop below does
   stdin) listen; exit 0 ;;
   next) until_next; exit 0 ;;
   beat) heartbeat; exit 0 ;;
@@ -483,7 +501,7 @@ log "Running as ${SLUG}, version ${ADDON_VERSION:-unknown}"
 start_server
 sync_guest_page
 check
-( while true; do sleep "$(until_next)"; check; done ) &
+( while true; do sleep "$(until_next)"; check quiet; done ) &
 # After the first check, which gets the key (a set-up code is swapped for it then)
 ( while true; do sleep "$(heartbeat)"; done ) &
 # The first report sent after a start is logged (health.py)
