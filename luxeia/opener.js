@@ -31,6 +31,15 @@
   A wall tablet does the same at /local/luxeia-tablet/index.html, as the
   page its own (often kiosk) browser starts on, going on into tablet/.
   Phones never do this: their opener has no LUXEIA_OPEN_PATH.
+
+  Home Assistant's newer versions let only administrators use its general
+  add-on request (supervisor/api); everyone else asks with
+  supervisor/ingress/info and supervisor/ingress/session, for an add-on whose
+  panel is open to all (ours: panel_admin: false). The homes updated after the
+  Nabu Casa outage (December 2026) got that, and every display, and anyone
+  who can't change settings, was told "Luxeia Home isn't installed, or can't
+  be seen". So it asks the new way first and the old way only when Home
+  Assistant doesn't know the new one, and a failure says what each id answered.
 */
 (function () {
   var ADDON = 'local_luxeia';
@@ -224,34 +233,52 @@
   }
 
   // ---- The add-on, its session, and its page
-  function supervisor(c, endpoint, method) {
-    return c.call({ type: 'supervisor/api', endpoint: endpoint, method: method });
+  var way = ''; // 'new' (supervisor/ingress/…, for everyone) or 'old' (supervisor/api), once Home Assistant has said
+  function ask(c, newer, older) {
+    if (way === 'old') return c.call(older);
+    return c.call(newer).then(function (r) { way = 'new'; return r; }, function (e) {
+      // A Home Assistant from before the new requests doesn't know them
+      if (way !== 'new' && e && e.code === 'unknown_command') { way = 'old'; return c.call(older); }
+      throw e;
+    });
   }
-  // The first id Home Assistant knows: its info, or null if none answer
-  function find(c, i) {
+  function addonInfo(c, slug) {
+    return ask(c, { type: 'supervisor/ingress/info', slug: slug }, { type: 'supervisor/api', endpoint: '/addons/' + slug + '/info', method: 'get' });
+  }
+  function newSession(c, slug) {
+    return ask(c, { type: 'supervisor/ingress/session', slug: slug }, { type: 'supervisor/api', endpoint: '/ingress/session', method: 'post' });
+  }
+  // The first id Home Assistant knows: its info, or null if none answer (what each said goes in tried)
+  function find(c, i, tried) {
     if (i >= names.length) return Promise.resolve(null);
-    return supervisor(c, '/addons/' + names[i] + '/info', 'get').then(function (info) {
+    return addonInfo(c, names[i]).then(function (info) {
       if (info && info.ingress_url) {
+        info.slug = names[i];
         names = [names[i]].concat(names.filter(function (n, j) { return j !== i; })); // ask this one first next time
         return info;
       }
-      return find(c, i + 1);
+      tried.push(names[i] + ': no ingress');
+      return find(c, i + 1, tried);
     }, function (e) {
       // An id it doesn't have is refused at once; a connection that's stopped answering isn't worth asking again
       if (e && (e.code === 'timeout' || e.code === 'connection' || e === 3)) throw e;
-      return find(c, i + 1);
+      tried.push(names[i] + ': ' + why(e));
+      return find(c, i + 1, tried);
     });
   }
   function go(c) {
     at('find', 'Finding Luxeia Home…');
-    return find(c, 0).then(function (info) {
-      if (!info) throw problem('no_addon', 'Luxeia Home isn’t installed, or can’t be seen');
+    var tried = [];
+    return find(c, 0, tried).then(function (info) {
+      if (!info) throw problem('no_addon', 'Luxeia Home isn’t installed, or can’t be seen (' + tried.join('; ') + ')');
       if (info.state !== 'started') {
         say('Luxeia Home is starting. One moment…', '');
         return 'again';
       }
+      // The app keeps this session alive itself, and needs the add-on's id for it (js/ingress.js)
+      try { localStorage.setItem('luxeia_addon_slug', info.slug); } catch (e) { /* it tries the usual ids */ }
       at('session', 'Getting things ready…');
-      return supervisor(c, '/ingress/session', 'post').then(function (s) {
+      return newSession(c, info.slug).then(function (s) {
         // As Home Assistant's own add-on panels set it
         document.cookie = 'ingress_session=' + s.session + ';path=/api/hassio_ingress/;SameSite=Strict'
           + (location.protocol === 'https:' ? ';Secure' : '');

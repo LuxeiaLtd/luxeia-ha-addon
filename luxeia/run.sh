@@ -43,7 +43,7 @@
 # LUXEIA_ONCE=beat sends one heartbeat and prints the seconds until the next
 # (LUXEIA_ONCE=health: the same for the health report).
 # LUXEIA_APP_DIR, LUXEIA_DATA_DIR, HA_CONFIG_DIR, LUXEIA_SERVER_CMD,
-# LUXEIA_PORT, LUXEIA_ALLOW_IP, LUXEIA_CORE_API and LUXEIA_S6_ENV replace the
+# LUXEIA_PORT, LUXEIA_ALLOW_IP, LUXEIA_CORE_API, LUXEIA_S6_ENV and LUXEIA_TEST_SERVER replace the
 # add-on's own paths and settings.
 set -uo pipefail
 
@@ -113,6 +113,15 @@ mkdir -p "$STATE" "$WWW"
 chmod 700 "$STATE"
 KEY_OPTION="$(option home_key | tr -d '[:space:]')"
 SERVER="$(option server)"
+# Only Luxeia's own servers: anyone who can change a home's add-on settings could otherwise
+# send its key to a server of theirs and download builds as that home (the update server
+# review, 15 December 2026). LUXEIA_TEST_SERVER lets the tests use their pretend server.
+SERVER="${SERVER%/}"
+if [ -n "$SERVER" ] && [ "$SERVER" != "${LUXEIA_TEST_SERVER:-}" ] \
+    && ! printf '%s\n' "$SERVER" | grep -Eq '^https://([a-z0-9-]+\.)*luxeia\.co\.uk$'; then
+  log "Update server: ${SERVER} isn't one of Luxeia's (https://….luxeia.co.uk), so it's ignored"
+  SERVER=""
+fi
 GUEST_ONLY="$(option public_guest_page_only)"
 HOME_KEY=""
 KEY_FROM=""     # key | code | none, for the app's set-up check

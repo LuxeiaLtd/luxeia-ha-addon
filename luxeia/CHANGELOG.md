@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.7.5
+
+- New: the health report also says when Luxeia Home couldn't open on this
+  home's phones, touch displays or wall tablets, from the lines the apps
+  write in Home Assistant's log: which app, which step and the reason, never
+  the message itself. If Home Assistant refused it, Luxeia is told at once,
+  so a Home Assistant update that breaks something is seen before anyone
+  rings.
+
+## 1.7.4
+
+- Fixed: after Home Assistant's December update, touch displays, wall
+  tablets and anyone who can't change settings were stuck on "Can't reach
+  Luxeia Home just now", and Home Assistant's log filled with "Luxeia Home
+  opener: … step: find · no_addon: Luxeia Home isn't installed, or can't be
+  seen". Home Assistant now lets only administrators use the request the
+  opener used; it asks the new way (as Home Assistant's own add-on panels
+  do), and the old way only on an older Home Assistant. If it still can't
+  find the add-on, the log says what Home Assistant answered for each id.
+
+## 1.7.3
+
+- Better: the Update server option only takes one of Luxeia's own
+  addresses (https://….luxeia.co.uk). Anything else is ignored, and the
+  log says so, so this home's key can't be sent to another server.
+
+## 1.7.2
+
+- Better: built from Home Assistant's base image for a fixed Alpine release
+  (3.24, or 3.22 on older 32-bit boards) instead of whatever is newest, so
+  a home gets exactly what was tested.
+
 ## 1.7.1
 
 - Fixed: until Luxeia's update server has been updated for wall tablets,

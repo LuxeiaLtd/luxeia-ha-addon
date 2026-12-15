@@ -14,4 +14,4 @@ configuration:
       nothing else can be downloaded without signing in. Keep it on.
   server:
     name: Update server
-    description: Leave empty for updates.luxeia.co.uk.
+    description: Leave empty for updates.luxeia.co.uk. Only Luxeia's own addresses (ending luxeia.co.uk) are used.

@@ -1,8 +1,12 @@
 # Home Assistant's own base images (Alpine, with bash, curl and jq). HA OS
-# builds the add-on on the home from these when it's installed.
+# builds the add-on on the home from these when it's installed. Pinned to an
+# Alpine release, not :latest (the pen test, 2 December 2026), so a home gets
+# what was tested and its packages come from that release's security updates;
+# move them on deliberately, with the add-on's version. (The Supervisor
+# refuses an exact image digest here, so the release tag is as close as it gets.)
 build_from:
-  aarch64: ghcr.io/home-assistant/aarch64-base:latest
-  amd64: ghcr.io/home-assistant/amd64-base:latest
-  armv7: ghcr.io/home-assistant/armv7-base:latest
-  armhf: ghcr.io/home-assistant/armhf-base:latest
-  i386: ghcr.io/home-assistant/i386-base:latest
+  aarch64: ghcr.io/home-assistant/aarch64-base:3.24
+  amd64: ghcr.io/home-assistant/amd64-base:3.24
+  armv7: ghcr.io/home-assistant/armv7-base:3.22
+  armhf: ghcr.io/home-assistant/armhf-base:3.22
+  i386: ghcr.io/home-assistant/i386-base:3.22

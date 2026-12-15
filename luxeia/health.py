@@ -8,8 +8,14 @@ Every 30 minutes run.sh runs this. It reads, and only reads:
   - Home Assistant's API (homeassistant_api): the integrations, and one
     template that counts offline devices by integration, low batteries,
     the Zigbee2MQTT bridge, remote access and the backup sensors.
+  - Home Assistant's log (system_log/list, over its websocket): only
+    Luxeia's own lines (loggers luxeia.*), which the opener and the display
+    and tablet apps write when someone can't open Luxeia Home. Sent as which
+    device, the step and a code, and how often: never the text. After the
+    December 2026 Home Assistant update every display said "no_addon" there
+    and nobody knew until a client rang.
 Then it sends that to the update server (/v1/health), which decides what's a
-problem (server/src/monitor.js), so the rules can change without an add-on
+problem (server/src/health.js), so the rules can change without an add-on
 update. Report only: nothing here changes anything in the home. No names of
 devices, rooms or people are sent, only counts by integration.
 
@@ -27,11 +33,16 @@ away Python's own ("Python-urllib", error 1010), so 1.6.0's reports never
 arrived.
 LUXEIA_SUPERVISOR replaces http://supervisor, for tests.
 """
+import base64
 import json
 import os
 import re
+import socket
+import struct
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 EVERY = 1800
@@ -93,6 +104,122 @@ def call(path, data=None, timeout=20):
     return out
 
 
+class WS:
+    """Just enough of a websocket client for Home Assistant's API through the
+    Supervisor (http://supervisor/core/websocket), with the standard library
+    only: text frames, masked as a client's must be."""
+
+    def __init__(self, url, timeout=20):
+        u = urllib.parse.urlsplit(url)
+        self.sock = socket.create_connection((u.hostname, u.port or 80), timeout=timeout)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall(("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                           "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer %s\r\n"
+                           "User-Agent: %s\r\n\r\n" % (u.path or "/", u.netloc, key, TOKEN, AGENT)).encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = self.sock.recv(4096)
+            if not chunk or len(head) > 65536:
+                raise OSError("no websocket answer")
+            head += chunk
+        head, self.buf = head.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            raise OSError("websocket refused: " + head.split(b"\r\n", 1)[0].decode("latin-1"))
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise OSError("websocket closed")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def send(self, msg):
+        data = json.dumps(msg).encode()
+        n = len(data)
+        head = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n) if n < 65536
+                                else bytes([0x80 | 127]) + struct.pack(">Q", n))
+        mask = os.urandom(4)
+        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def recv(self, limit=4_000_000):
+        data = b""
+        while True:
+            b0, b1 = self._read(2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._read(8))[0]
+            if len(data) + n > limit:
+                raise OSError("websocket message too big")
+            mask = self._read(4) if b1 & 0x80 else None
+            part = self._read(n)
+            if mask:
+                part = bytes(b ^ mask[i % 4] for i, b in enumerate(part))
+            op = b0 & 0x0F
+            if op == 8:
+                raise OSError("websocket closed")
+            if op in (9, 10):  # ping, pong: nothing to say back that matters here
+                continue
+            data += part
+            if b0 & 0x80:
+                return json.loads(data.decode("utf-8", "replace"))
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def ask_ha(kind):
+    """One websocket request to Home Assistant, as the add-on (homeassistant_api), or None"""
+    ws = None
+    try:
+        ws = WS(SUPERVISOR + "/core/websocket")
+        if ws.recv().get("type") != "auth_required":
+            return None
+        ws.send({"type": "auth", "access_token": TOKEN})
+        if ws.recv().get("type") != "auth_ok":
+            return None
+        ws.send({"id": 1, "type": kind})
+        for _ in range(20):
+            m = ws.recv()
+            if m.get("id") == 1 and m.get("type") == "result":
+                return m.get("result") if m.get("success") else None
+        return None
+    except (OSError, ValueError, struct.error):
+        return None
+    finally:
+        if ws:
+            ws.close()
+
+
+# What the opener and the apps write (addon/opener.js report(), the display and tablet apps' report())
+DEVICES = {"luxeia.opener": "phone", "luxeia.display": "display", "luxeia.tablet": "tablet"}
+
+
+def app_problems(entries, now=None):
+    """Luxeia's own lines from Home Assistant's log in the last day: [{device, kind, step, code, count, last}]"""
+    now = now or time.time()
+    out = []
+    for e in entries if isinstance(entries, list) else []:
+        if not isinstance(e, dict) or e.get("name") not in DEVICES:
+            continue
+        last = e.get("timestamp")
+        if not isinstance(last, (int, float)) or now - last > 86400:
+            continue
+        text = " ".join(str(m) for m in (e.get("message") or [])[:1])
+        opener = text.startswith("Luxeia Home opener:")
+        m = re.search(r"step: ([a-z_]+) · ([a-z0-9_]+)", text) if opener else None
+        out.append({"device": DEVICES[e["name"]], "kind": "opener" if opener else "app",
+                    "step": m.group(1)[:20] if m else None, "code": m.group(2)[:30] if m else None,
+                    "count": int(e.get("count") or 1), "last": int(last)})
+    return sorted(out, key=lambda x: -x["last"])[:10]
+
+
 def version(info):
     if not isinstance(info, dict):
         return None
@@ -146,6 +273,11 @@ def report(missing):
                 name = (ctx.get("title_placeholders") or {}).get("name") or f.get("handler") or ""
                 bad.append({"domain": str(f.get("handler") or "")[:40], "title": str(name)[:60], "state": "reauth"})
         out["integrations"] = bad[:40]
+    logged = ask_ha("system_log/list")
+    if logged is None:
+        missing.append("Home Assistant's log")
+    else:
+        out["apps"] = app_problems(logged)
     text = need("devices", call("/core/api/template", {"template": TEMPLATE}, timeout=60))
     try:
         t = json.loads(text) if text else None
